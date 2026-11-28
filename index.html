@@ -37,6 +37,10 @@
 }
 
 *{box-sizing:border-box}
+/* Sin zoom por doble toque (el zoom con dos dedos sigue funcionando) */
+html,body,button,a,input,select,label,.row,.chip{touch-action:manipulation}
+/* En el celular, campos de 16px para que el iPhone no haga zoom al tocarlos */
+@media (pointer:coarse){.field,.brow select{font-size:16px}}
 body{background:var(--bg) linear-gradient(180deg,var(--bg-2) 0,var(--bg) 340px) no-repeat;color:var(--ink);min-height:100%;font-family:var(--f-body);font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--surface)}
 h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance;letter-spacing:-.01em}
