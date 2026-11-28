@@ -11,6 +11,20 @@ Control de gastos e ingresos en guaraníes: movimientos, gastos fijos, topes por
 
 Queda con su propio ícono y abre sin internet.
 
+## Escanear tickets
+
+En **Agregar** (o en *Movimientos*) tocá **Escanear ticket** y sacale una foto. La app lee el total, la fecha y el comercio, y sugiere la categoría. Siempre revisá los datos antes de guardar.
+
+La lectura se hace en el propio teléfono: la foto no se envía a ningún servidor. La primera vez hace falta internet para bajar el lector de texto (unos pocos MB); después funciona sin conexión.
+
+## Importar extractos del banco
+
+En *Movimientos* o *Ajustes* tocá **Importar extracto** y elegí el archivo que bajaste de la web de tu banco en **Excel (.xlsx, .xls) o CSV**. Los PDF no se pueden leer.
+
+- La app detecta las columnas de fecha, descripción y montos; si se equivoca, las cambiás a mano.
+- Desmarca los movimientos que ya tenías cargados y los que coinciden con un gasto fijo.
+- Sugiere categorías y recuerda las que elegís para la próxima importación.
+
 ## Dónde quedan los datos
 
 Los datos se guardan **solo en el dispositivo** donde usás la app (en el almacenamiento del navegador). No se suben a ningún servidor ni a este repositorio.

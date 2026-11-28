@@ -232,6 +232,26 @@ main{padding-block:20px 110px;display:flex;flex-direction:column;gap:16px}
 .seg.type button[aria-pressed="true"][data-v="out"]{color:var(--out)}
 .seg.type button[aria-pressed="true"][data-v="in"]{color:var(--in)}
 .seg.type{display:flex}.seg.type button{flex:1;padding:9px}
+/* Escáner y extractos */
+.scanbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--accent-soft);border-radius:14px;padding:10px 12px}
+.scanbar .btn{background:var(--surface);border-color:transparent}
+.scanbar span{font-size:13px;color:var(--ink);flex:1;min-width:150px}
+.btn svg{width:18px;height:18px;flex:none}
+.panel.wide{max-width:820px}
+.map{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.map .field{width:100%;padding:9px 10px}
+.check{display:flex;gap:8px;align-items:center;font-size:13px}
+.brows{border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:46vh}
+.brow{display:grid;grid-template-columns:26px 84px minmax(0,1fr) auto 150px;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.brow:last-child{border-bottom:0}
+.brow.off{opacity:.5}
+.brow .d{color:var(--muted);white-space:nowrap}
+.brow .t1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brow select{width:100%;padding:6px 8px;font-size:12.5px}
+.brow input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+@media (max-width:640px){.brow{grid-template-columns:26px minmax(0,1fr) auto;row-gap:6px}.brow .d{grid-column:2/3;grid-row:2}.brow select{grid-column:2/4}}
+.bsum{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--muted)}
+
 /* Metas */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow);min-width:0}
@@ -275,6 +295,8 @@ pre.out{white-space:pre-wrap;word-break:break-all;max-height:240px;overflow:auto
 <div class="sheet" id="sheet" hidden></div>
 <div class="toast" id="toast" hidden role="status"></div>
 <input type="file" id="fileIn" accept=".json,.csv,text/csv,application/json" hidden>
+<input type="file" id="scanIn" accept="image/*" capture="environment" hidden>
+<input type="file" id="bankIn" accept=".csv,.xlsx,.xls,.ods,.txt,.pdf,text/csv" hidden>
 
 <script>
 (() => {
@@ -323,13 +345,13 @@ const DEF_CATS = [
   {id:'otrosi', name:'Otros ingresos', type:'in', color:'#6E9E2F', budget:0},
 ];
 const PROTECTED = {out:'otros', in:'otrosi'};
-const defaults = () => ({categories: clone(DEF_CATS), fixed: [], goals: []});
+const defaults = () => ({categories: clone(DEF_CATS), fixed: [], goals: [], rules: {}});
 const PALETTE = ['#3B6FD8','#E0782F','#2F9E77','#C2477A','#8A5CD1','#D4A72C','#3A9BB5','#D9534F','#6C8A3B','#B5723E','#5C6BC0','#2BA3A3'];
 
 /* ---------- estado ---------- */
 const S = { settings: defaults(), months: {}, view: 'resumen', month: curMonth(), mode: 'loading', loaded: false,
   filter: {type: 'all', cat: 'all', q: ''}, readOnly: false, saved: null };
-let col = null, dlNs = null;
+let col = null, dlNs = null, sampleNs = null, B = null;
 const LS = 'cuentas-claras-v1';
 const writeQ = {};
 
@@ -370,7 +392,7 @@ const storeEmpty = () => !S.settings.fixed.length && !goals().length &&!Object.v
 
 /* ---------- guardado ---------- */
 function docBody(id) {
-  if (id === 'settings') return clone({v: 1, categories: S.settings.categories, fixed: S.settings.fixed, goals: goals()});
+  if (id === 'settings') return clone({v: 1, categories: S.settings.categories, fixed: S.settings.fixed, goals: goals(), rules: S.settings.rules || {}});
   const m = id.slice(2), o = S.months[m];
   if (!o || (!(o.items || []).length && !Object.keys(o.fixedState || {}).length)) return null;
   return clone({v: 1, month: m, items: o.items || [], fixedState: o.fixedState || {}});
@@ -417,7 +439,13 @@ async function init() {
   const use = window.claude && window.claude.use;
   if (use) {
     try { [dbNs, userNs, dlNs] = await Promise.all([window.claude.use('db'), window.claude.use('user'), window.claude.use('downloads')]); } catch (e) {}
-  }
+    // El escáner de tickets usa a Claude para leer la foto (se habilita aparte, sin frenar la carga).
+    window.claude.use('sample').then(async s => {
+      if (!s) return;
+      const lim = await s.limits().catch(() => null);
+      if (lim && lim.images) { sampleNs = s; S.scan = 'claude'; if (S.loaded) render(); }
+    }).catch(() => {});
+  } else S.scan = 'ocr';
   let uid = null;
   try { uid = userNs ? await userNs.id() : null; } catch (e) {}
   if (dbNs && uid) {
@@ -453,7 +481,7 @@ function applyTo(target, snap) {
     else if (d.id.startsWith('m-')) target.months[d.id.slice(2)] = {items: data.items || [], fixedState: data.fixedState || {}};
   }
   if (!busy('settings')) {
-    if (settingsDoc) target.settings = {categories: settingsDoc.categories && settingsDoc.categories.length ? settingsDoc.categories : clone(DEF_CATS), fixed: settingsDoc.fixed || [], goals: settingsDoc.goals || []};
+    if (settingsDoc) target.settings = {categories: settingsDoc.categories && settingsDoc.categories.length ? settingsDoc.categories : clone(DEF_CATS), fixed: settingsDoc.fixed || [], goals: settingsDoc.goals || [], rules: settingsDoc.rules || {}};
     else if (!seen.has('settings')) target.settings = defaults();
   }
   for (const m of Object.keys(target.months)) if (!seen.has('m-' + m) && !busy('m-' + m)) delete target.months[m];
@@ -688,7 +716,8 @@ function vMovs() {
   const q = f.q.trim().toLowerCase();
   const list = all.filter(e => (f.type === 'all' || e.type === f.type) && (f.cat === 'all' || e.catId === f.cat) && (!q || (e.desc || '').toLowerCase().includes(q) || cat(e.catId).name.toLowerCase().includes(q)));
   const catOpts = S.settings.categories.map(c => `<option value="${esc(c.id)}" ${f.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  let h = `<div class="filters">
+  let h = S.readOnly ? '' : `<div class="btns">${S.scan ? `<button class="btn small" data-act="scannew">${CAM}Escanear ticket</button>` : ''}<button class="btn small" data-act="bank">${BANK}Importar extracto del banco</button></div>`;
+  h += `<div class="filters">
     <div class="seg" role="group" aria-label="Tipo">${[['all','Todos'],['out','Gastos'],['in','Ingresos']].map(([v, l]) => `<button type="button" data-act="ftype" data-v="${v}" aria-pressed="${f.type === v}">${l}</button>`).join('')}</div>
     <select class="field" id="fcat" aria-label="Categoría"><option value="all">Todas las categorías</option>${catOpts}</select>
     <input class="field" id="fq" type="search" placeholder="Buscar…" value="${esc(f.q)}" aria-label="Buscar"></div>`;
@@ -766,6 +795,8 @@ function vAjustes() {
     <div class="f"><span class="label">Exportar</span><div class="btns">
       <button class="btn" data-act="expcsv">Planilla (CSV para Excel)</button><button class="btn" data-act="expjson">Copia de respaldo</button></div>
       <small class="muted">La planilla trae todos tus movimientos. La copia de respaldo guarda todo (categorías, topes, fijos y metas) para volver a importarlo.</small></div>
+    ${S.readOnly ? '' : `<div class="f" style="margin-top:14px"><span class="label">Extracto del banco</span><div class="btns"><button class="btn" data-act="bank">${BANK}Importar extracto…</button></div>
+      <small class="muted">Bajá el extracto de tu cuenta o tarjeta en Excel (.xlsx, .xls) o CSV desde la web de tu banco. Te mostramos los movimientos para que elijas cuáles cargar.</small></div>`}
     ${S.readOnly ? '' : `<div class="f" style="margin-top:14px"><span class="label">Importar</span><div class="btns"><button class="btn" data-act="import">Elegir archivo…</button></div>
       <small class="muted">Acepta una copia de respaldo (.json) o una planilla .csv con columnas Fecha, Tipo, Categoría, Descripción y Monto. Antes de importar te mostramos qué se va a agregar.</small></div>`}
     ${storeEmpty() && S.mode !== 'demo' ? '<div class="btns" style="margin-top:14px"><button class="btn ghost" data-act="demo">Ver con datos de ejemplo</button></div>' : ''}
@@ -795,7 +826,7 @@ function openMove(e) {
       <button class="linkbtn" data-act="editfixed" data-id="${esc(f.id)}" style="align-self:flex-start">Editar el fijo para todos los meses</button>`}`);
     return;
   }
-  openSheet(head + `
+  openSheet(head + (!e && S.scan ? `<div class="scanbar"><button type="button" class="btn small" data-act="scan">${CAM}Escanear ticket</button><span id="scanSt">Sacale una foto al ticket y completamos los datos.</span></div>` : '') + `
     <div class="seg type" role="group" aria-label="Tipo"><button type="button" data-act="mtype" data-v="out" aria-pressed="${F.type === 'out'}">Gasto</button><button type="button" data-act="mtype" data-v="in" aria-pressed="${F.type === 'in'}">Ingreso</button></div>
     <div class="f"><label for="mAmt">Monto</label><div class="big-amt"><span>₲</span><input id="mAmt" inputmode="numeric" autocomplete="off" placeholder="0" value="${e ? num(e.amount) : ''}" data-money></div>
       <div class="quick">${[5000, 10000, 50000, 100000, 500000].map(v => `<button type="button" data-act="qadd" data-v="${v}">+${compact(v)}</button>`).join('')}<button type="button" data-act="qclear">Borrar</button></div></div>
@@ -859,6 +890,249 @@ function saveFixed() {
     }
   } else S.settings.fixed.push({id: newId(), name, type: F.type, amount, catId: F.catId, day, startMonth: S.month});
   persist('settings'); closeSheet(); render(); toast('Fijo guardado');
+}
+
+/* ---------- reconocer categorías ---------- */
+const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>';
+const BANK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>';
+const KEYWORDS = [
+  ['sueldo', 'in', /sueldo|salario|haberes|nomina|aguinaldo/],
+  ['extra', 'in', /honorario|freelance|cobro de factura/],
+  ['super', 'out', /supermerc|super |hiper|stock|biggie|salemma|casa rica|arete|grutter|el pueblo|kingo|almacen|despensa|autoservicio|mercado/],
+  ['transp', 'out', /shell|petropar|copetrol|petrobras|puma energy|enex|combustible|nafta|diesel|bolt|uber|muv|peaje|estacionam|taxi/],
+  ['comida', 'out', /restaur|pizza|burger|lomit|empanad|cafe|confiter|pedidos ?ya|monchis|mcdonald|parrill|helader|sushi|panaderia|bar /],
+  ['salud', 'out', /farmac|punto farma|farmacenter|sanatorio|clinica|laboratorio|odontolog|optica|hospital|medic/],
+  ['serv', 'out', /\bande\b|essap|copaco|tigo|personal|claro|vox|internet|telefon|energia/],
+  ['subs', 'out', /netflix|spotify|disney|hbo|prime video|youtube|apple\.com|icloud|google|chatgpt|openai|anthropic|claude/],
+  ['ocio', 'out', /cine|cinemark|teatro|entradas|boliche|juego|steam|playstation/],
+  ['ropa', 'out', /ropa|calzado|zapat|boutique|nike|adidas|zara|indumentaria/],
+  ['masc', 'out', /veterin|mascota|pet shop|agropet|petshop/],
+  ['edu', 'out', /colegio|universidad|escuela|libreria|curso|matricula|cuota escolar/],
+  ['casa', 'out', /alquiler|ferreter|mueble|hogar|construc|pintur/],
+];
+const STOP = new Set(['compra', 'compras', 'pago', 'pagos', 'debito', 'credito', 'tarjeta', 'pos', 'deb', 'cred', 'trx', 'nro', 'the', 'del', 'los', 'las', 'con', 'por', 'para', 'gs', 'pyg', 'mov', 'movimiento', 'operacion', 'ref', 'visa', 'mastercard']);
+const ruleKey = desc => norm(desc).replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOP.has(w)).slice(0, 3).join(' ');
+function guessCat(text, type) {
+  const has = id => S.settings.categories.some(c => c.id === id && c.type === type);
+  const k = ruleKey(text), r = (S.settings.rules || {})[k];
+  if (k && r && has(r)) return r;
+  const t = ' ' + norm(text) + ' ';
+  for (const [id, ty, re] of KEYWORDS) if (ty === type && re.test(t) && has(id)) return id;
+  return null;
+}
+function learnRule(desc, catId) {
+  const k = ruleKey(desc); if (!k || !catId || catId === PROTECTED.out || catId === PROTECTED.in) return false;
+  const r = S.settings.rules || (S.settings.rules = {});
+  if (r[k] === catId) return false;
+  r[k] = catId;
+  const keys = Object.keys(r); if (keys.length > 400) delete r[keys[0]];
+  return true;
+}
+const scripts = {};
+function loadScript(src) {
+  return scripts[src] || (scripts[src] = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.onload = res;
+    s.onerror = () => { delete scripts[src]; rej(new Error('load')); }; document.head.appendChild(s);
+  }));
+}
+
+/* ---------- escáner de tickets ---------- */
+let ocrWorker = null;
+function setScan(t) { const el = $('#scanSt'); if (el) el.textContent = t; }
+async function runScan(file) {
+  if (!F || F.kind !== 'move') return;
+  const btn = $('[data-act="scan"]'); if (btn) btn.disabled = true;
+  setScan(S.scan === 'claude' ? 'Claude está leyendo el ticket…' : 'Preparando la foto…');
+  try {
+    const r = S.scan === 'claude' ? await scanClaude(file) : await scanOCR(file);
+    if (!F || F.kind !== 'move') return;
+    applyScan(r);
+  } catch (e) {
+    const c = e && e.code;
+    setScan(c === 'not_granted' || c === 'sampling_disabled' ? 'No se dio permiso para leer fotos con Claude.'
+      : c === 'rate_limited' ? 'Llegaste al límite de uso por ahora. Probá más tarde.'
+      : c === 'image_rejected' ? 'No se pudo usar esa foto. Probá con otra.'
+      : e && e.message === 'load' ? 'Hace falta internet la primera vez que escaneás.'
+      : 'No pudimos leer el ticket. Probá con una foto más nítida o cargalo a mano.');
+  } finally { const b = $('[data-act="scan"]'); if (b) b.disabled = false; }
+}
+async function scanClaude(file) {
+  const list = cats('out').map(c => `${c.id}: ${c.name}`).join('\n');
+  const r = await sampleNs.json(`La imagen es un ticket o factura de compra de Paraguay. Los montos están en guaraníes, sin decimales (el punto separa miles).
+Respondé solo con un objeto JSON con esta forma:
+{"comercio": "nombre del comercio", "fecha": "AAAA-MM-DD" o null, "total": número entero (el TOTAL A PAGAR final, no subtotales ni IVA), "categoria": uno de los ids de abajo}
+Categorías posibles:
+${list}
+Ejemplo: {"comercio": "Supermercado Stock", "fecha": "2026-11-20", "total": 125500, "categoria": "super"}`, {images: [file], modelTier: 'quick'});
+  return {total: Math.round(+r.total || 0), date: /^\d{4}-\d{2}-\d{2}$/.test(r.fecha || '') ? r.fecha : null,
+    merchant: String(r.comercio || '').slice(0, 60), catId: cats('out').some(c => c.id === r.categoria) ? r.categoria : null};
+}
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  let img = bmp;
+  if (!img) { img = new Image(); const u = URL.createObjectURL(file); img.src = u; await img.decode(); URL.revokeObjectURL(u); }
+  const w0 = img.width, h0 = img.height, k = Math.min(1, 1800 / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { let v = .299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2]; v = Math.max(0, Math.min(255, (v - 128) * 1.5 + 140)); p[i] = p[i + 1] = p[i + 2] = v; }
+  g.putImageData(d, 0, 0);
+  return c;
+}
+async function scanOCR(file) {
+  await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  const canvas = await prepImage(file);
+  if (!ocrWorker) {
+    setScan('Preparando el lector (la primera vez tarda un poco)…');
+    ocrWorker = await Tesseract.createWorker('spa', 1, {logger: m => { if (m.status === 'recognizing text') setScan(`Leyendo el ticket… ${Math.round(m.progress * 100)}%`); }});
+  }
+  setScan('Leyendo el ticket…');
+  const {data} = await ocrWorker.recognize(canvas);
+  return parseReceipt(data.text || '');
+}
+function parseReceipt(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const nums = l => (l.match(/\d{1,3}(?:[.,]\d{3})+(?:,\d{1,2})?|\d{4,9}/g) || []).map(s => +s.replace(/,\d{1,2}$/, '').replace(/\D/g, '')).filter(n => n >= 500 && n < 200000000);
+  const BAD = /ruc|timbrado|tel|cel|nro|n[°º]|factura|caja|cajer|ticket|cliente|c\.?i\.?|vigencia|autoriz|codigo|cod\./i;
+  const NOTOT = /sub\s*-?\s*total|iva|gravad|exent|liquid|descuento|vuelto|efectivo|cambio|5\s*%|10\s*%|items?/i;
+  let total = 0;
+  const tot = lines.map((l, i) => ({l, i})).filter(x => /total|a pagar|importe/i.test(x.l) && !NOTOT.test(x.l));
+  const pick = arr => { for (const {l, i} of arr) { let ns = nums(l); if (!ns.length && lines[i + 1]) ns = nums(lines[i + 1]); if (ns.length) return Math.max(...ns); } return 0; };
+  total = pick(tot.filter(x => /pagar|general/i.test(x.l))) || pick(tot);
+  if (!total) { const gs = lines.filter(l => /gs|₲/i.test(l) && !BAD.test(l)).flatMap(nums); if (gs.length) total = Math.max(...gs); }
+  if (!total) { const all = lines.filter(l => !BAD.test(l)).flatMap(nums); if (all.length) total = Math.max(...all); }
+  let date = null;
+  for (const l of lines) { const m = l.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/); if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; if (+m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= 31 && +y > 2000) { date = `${y}-${pad(m[2])}-${pad(m[1])}`; break; } } }
+  let merchant = '';
+  for (const l of lines.slice(0, 6)) { const c = l.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9 .&'-]/g, '').trim(); if ((c.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]/g) || []).length >= 3 && !BAD.test(c)) { merchant = c; break; } }
+  merchant = merchant.toLowerCase().replace(/\b\p{L}/gu, ch => ch.toUpperCase()).slice(0, 60);
+  return {total, date, merchant, catId: guessCat(text, 'out')};
+}
+function applyScan(r) {
+  const got = [];
+  if (F.type !== 'out') { F.type = 'out'; document.querySelectorAll('[data-act="mtype"]').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === 'out')); }
+  if (r.total) { $('#mAmt').value = num(r.total); got.push('monto'); }
+  if (r.date) { $('#mDate').value = r.date; got.push('fecha'); }
+  if (r.merchant) { $('#mDesc').value = r.merchant; got.push('comercio'); }
+  const c = r.catId || guessCat(r.merchant || '', 'out');
+  if (c) { F.catId = c; got.push('categoría'); }
+  renderCatChips();
+  setScan(got.length ? `Listo: completamos ${got.join(', ')}. Revisá que esté bien y guardá.` : 'No encontramos datos claros en la foto. Cargalo a mano.');
+  if (!r.total) $('#mAmt').focus();
+}
+
+/* ---------- extractos bancarios ---------- */
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const MON = {ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6, jul: 7, ago: 8, aug: 8, sep: 9, set: 9, oct: 10, nov: 11, dic: 12, dec: 12};
+function parseDateAny(v) {
+  if (v instanceof Date && !isNaN(v)) { const d = new Date(v.getTime() + 12 * 3600e3); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; }
+  if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5) + 12 * 3600e3); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; }
+  const s = String(v || '').trim().toLowerCase(); let m;
+  const ok = (y, mo, d) => (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31 && +y > 1990) ? `${y}-${pad(mo)}-${pad(d)}` : null;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return ok(m[1], m[2], m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/))) return ok(m[3].length === 2 ? '20' + m[3] : m[3], m[2], m[1]);
+  if ((m = s.match(/^(\d{1,2})[\s\-\/]([a-z]{3})[a-z]*\.?[\s\-\/](\d{2,4})/)) && MON[m[2]]) return ok(m[3].length === 2 ? '20' + m[3] : m[3], MON[m[2]], m[1]);
+  return null;
+}
+function parseNum(v) {
+  if (typeof v === 'number') return Math.round(v);
+  let s = String(v || '').trim(); if (!s) return 0;
+  const neg = /^[-−(]|-$|\)$/.test(s);
+  s = s.replace(/[^\d.,]/g, '').replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '');
+  const n = +s || 0; return neg ? -n : n;
+}
+const colName = i => String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
+function detectMap(rows) {
+  const RE = {date: /^f(echa)?\.?\s*(de\s*)?(oper|mov|trans|valor|contable|proceso)?|^date/, desc: /descrip|concepto|detalle|referencia|glosa|comercio|establec|movimiento/,
+    amount: /importe|monto|valor|amount/, debit: /debito|cargo|egreso|retiro|^debe$/, credit: /credito|abono|ingreso|deposito|^haber$/};
+  for (let h = 0; h < Math.min(40, rows.length); h++) {
+    const r = rows[h].map(norm), find = re => r.findIndex(c => re.test(c) && !/saldo/.test(c));
+    const date = find(RE.date), debit = find(RE.debit), credit = find(RE.credit), amount = find(RE.amount), desc = find(RE.desc);
+    if (date >= 0 && (amount >= 0 || debit >= 0 || credit >= 0)) {
+      const split = debit >= 0 && credit >= 0;
+      return {header: h, date, desc: desc >= 0 ? desc : -1, mode: split ? 'split' : 'signed', amount: amount >= 0 ? amount : (debit >= 0 ? debit : credit), debit, credit, invert: !split && amount < 0 && debit >= 0};
+    }
+  }
+  return {header: -1, date: 0, desc: 1, mode: 'signed', amount: 2, debit: -1, credit: -1, invert: false};
+}
+function bankParse() {
+  const out = [], m = B;
+  for (let i = m.header + 1; i < B.rows.length; i++) {
+    const row = B.rows[i], date = parseDateAny(row[m.date]); if (!date) continue;
+    let amt = 0, type;
+    if (m.mode === 'split') { const d = Math.abs(parseNum(row[m.debit])), c = Math.abs(parseNum(row[m.credit])); if (d) { amt = d; type = 'out'; } else if (c) { amt = c; type = 'in'; } }
+    else { const n = parseNum(row[m.amount]); amt = Math.abs(n); type = n < 0 ? 'out' : 'in'; if (m.invert) type = type === 'out' ? 'in' : 'out'; }
+    if (!amt) continue;
+    const desc = m.desc >= 0 ? String(row[m.desc] ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+    const ents = entries(date.slice(0, 7));
+    const dup = ents.some(e => e.kind === 'item' && e.date === date && e.amount === amt && e.type === type);
+    const fixed = !dup && ents.some(e => e.kind === 'fixed' && e.amount === amt && e.type === type);
+    out.push({i, date, desc, amt, type, dup, fixed});
+  }
+  B.items = out;
+  B.sel = {}; B.cat = {};
+  for (const it of out) { B.sel[it.i] = !it.dup && !it.fixed; B.cat[it.i] = guessCat(it.desc, it.type) || PROTECTED[it.type]; }
+}
+async function handleBankFile(file) {
+  if (/\.pdf$/i.test(file.name)) return toast('Los extractos en PDF no se pueden leer. Bajalo en Excel o CSV desde la web de tu banco.');
+  let rows;
+  try {
+    if (/\.(xlsx|xls|ods)$/i.test(file.name)) {
+      toast('Abriendo el Excel…');
+      await loadScript(XLSX_URL);
+      const wb = XLSX.read(await file.arrayBuffer(), {type: 'array', cellDates: true});
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, raw: true, defval: ''});
+    } else rows = parseCSV(await file.text());
+  } catch (e) { return toast(e && e.message === 'load' ? 'Hace falta internet para abrir archivos de Excel.' : 'No se pudo leer el archivo. Probá exportarlo como CSV.'); }
+  rows = (rows || []).filter(r => r && r.some(c => String(c ?? '').trim()));
+  if (rows.length < 2) return toast('El archivo está vacío');
+  B = {name: file.name, rows, ...detectMap(rows)};
+  bankParse(); renderBank(true);
+}
+function renderBank(first) {
+  const ncols = Math.max(...B.rows.slice(0, 50).map(r => r.length));
+  const hdr = B.header >= 0 ? B.rows[B.header] : [];
+  const opt = (sel, none) => (none ? `<option value="-1" ${sel < 0 ? 'selected' : ''}>${none}</option>` : '') + Array.from({length: ncols}, (_, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(String(hdr[i] ?? '').trim() || 'Columna ' + colName(i))}</option>`).join('');
+  const items = B.items, selN = items.filter(x => B.sel[x.i]);
+  const sIn = selN.filter(x => x.type === 'in').reduce((s, x) => s + x.amt, 0), sOut = selN.filter(x => x.type === 'out').reduce((s, x) => s + x.amt, 0);
+  const html = `<div class="panel-head"><h2>Importar extracto</h2><button class="iconbtn" data-act="close" aria-label="Cerrar">✕</button></div>
+    <p class="muted" style="margin:0">${esc(B.name)}: encontramos <b>${items.length}</b> movimientos. Revisá qué columna es cada cosa, elegí cuáles importar y corregí las categorías.</p>
+    <div class="map">
+      <div class="f"><label for="bmDate">Fecha</label><select class="field" id="bmDate" data-bmap="date">${opt(B.date)}</select></div>
+      <div class="f"><label for="bmDesc">Descripción</label><select class="field" id="bmDesc" data-bmap="desc">${opt(B.desc, 'Sin descripción')}</select></div>
+      <div class="f"><label for="bmMode">Los montos vienen en</label><select class="field" id="bmMode" data-bmap="mode"><option value="signed" ${B.mode === 'signed' ? 'selected' : ''}>Una columna</option><option value="split" ${B.mode === 'split' ? 'selected' : ''}>Débito y crédito separados</option></select></div>
+      ${B.mode === 'split' ? `<div class="f"><label for="bmDeb">Débito (gastos)</label><select class="field" id="bmDeb" data-bmap="debit">${opt(B.debit, 'Ninguna')}</select></div>
+        <div class="f"><label for="bmCred">Crédito (ingresos)</label><select class="field" id="bmCred" data-bmap="credit">${opt(B.credit, 'Ninguna')}</select></div>`
+      : `<div class="f"><label for="bmAmt">Monto</label><select class="field" id="bmAmt" data-bmap="amount">${opt(B.amount)}</select></div>`}
+    </div>
+    ${B.mode === 'signed' ? `<label class="check"><input type="checkbox" id="bmInv" data-bmap="invert" ${B.invert ? 'checked' : ''}> Los montos positivos son gastos (por ejemplo, extracto de tarjeta de crédito)</label>` : ''}
+    <div class="bsum num"><span><b style="color:var(--ink)">${selN.length}</b> de ${items.length} seleccionados</span><span style="color:var(--in)">+ ${money(sIn)}</span><span>− ${money(sOut)}</span>
+      <button class="linkbtn" data-act="bsel" data-v="1">Todos</button><button class="linkbtn" data-act="bsel" data-v="0">Ninguno</button></div>
+    ${items.length ? `<div class="brows">${items.map(x => `<div class="brow ${B.sel[x.i] ? '' : 'off'}">
+      <input type="checkbox" data-bsel="${x.i}" ${B.sel[x.i] ? 'checked' : ''} aria-label="Importar este movimiento">
+      <span class="d num">${x.date.slice(8)}/${x.date.slice(5, 7)}/${x.date.slice(2, 4)}</span>
+      <div style="min-width:0"><div class="t1">${esc(x.desc || '(sin descripción)')}</div>${x.dup ? '<span class="tag pend">Ya está cargado</span>' : x.fixed ? '<span class="tag">Parece un fijo</span>' : ''}</div>
+      <span class="amt num ${x.type}">${x.type === 'in' ? '+ ' : '− '}${money(x.amt)}</span>
+      <select class="field" data-bcat="${x.i}" aria-label="Categoría">${cats(x.type).map(c => `<option value="${esc(c.id)}" ${B.cat[x.i] === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>`).join('')}</div>`
+    : '<p class="err" style="margin:0">No encontramos filas con fecha y monto. Revisá las columnas de arriba.</p>'}
+    <small class="muted">Desmarcamos los que ya tenías cargados y los que coinciden con un fijo, para no contarlos dos veces. La próxima vez recordamos las categorías que elijas.</small>
+    <div class="btns"><button class="btn primary" data-act="bimport" style="flex:1" ${selN.length ? '' : 'disabled'}>Importar ${selN.length} movimientos</button><button class="btn" data-act="close">Cancelar</button></div>`;
+  if (first) { openSheet(html); $('#sheet .panel').classList.add('wide'); F = {kind: 'bank'}; }
+  else { const p = $('#sheet .panel'), st = p.querySelector('.brows')?.scrollTop || 0; p.innerHTML = html; const br = p.querySelector('.brows'); if (br) br.scrollTop = st; }
+}
+function bankImport() {
+  const touched = new Set(); let n = 0, learned = false, last = '';
+  for (const x of B.items) {
+    if (!B.sel[x.i]) continue;
+    const catId = B.cat[x.i], m = x.date.slice(0, 7);
+    monthObj(m).items.push({id: newId() + n, type: x.type, amount: x.amt, catId, desc: x.desc, date: x.date, createdAt: Date.now() + n, src: 'banco'});
+    touched.add('m-' + m); n++; if (x.date > last) last = x.date;
+    if (x.desc && learnRule(x.desc, catId)) learned = true;
+  }
+  if (learned) touched.add('settings');
+  persist(...touched); B = null; closeSheet();
+  S.view = 'movs'; if (last) S.month = last.slice(0, 7); render();
+  toast(`Se importaron ${n} movimientos`);
 }
 
 /* ---------- hoja: metas ---------- */
@@ -1049,13 +1323,14 @@ function doImport(mode, btn) {
     const d = p.data;
     if (mode === 'replace') {
       Object.keys(S.months).forEach(m => touched.add('m-' + m));
-      S.settings = {categories: d.settings.categories && d.settings.categories.length ? d.settings.categories : clone(DEF_CATS), fixed: d.settings.fixed || [], goals: d.settings.goals || []};
+      S.settings = {categories: d.settings.categories && d.settings.categories.length ? d.settings.categories : clone(DEF_CATS), fixed: d.settings.fixed || [], goals: d.settings.goals || [], rules: d.settings.rules || {}};
       S.months = {};
       for (const [m, o] of Object.entries(d.months)) if (/^\d{4}-\d{2}$/.test(m)) { S.months[m] = {items: (o && o.items) || [], fixedState: (o && o.fixedState) || {}}; touched.add('m-' + m); }
     } else {
       for (const c of d.settings.categories || []) if (!S.settings.categories.some(x => x.id === c.id)) S.settings.categories.push(c);
       for (const f of d.settings.fixed || []) if (!S.settings.fixed.some(x => x.id === f.id)) S.settings.fixed.push(f);
       for (const g of d.settings.goals || []) if (!goals().some(x => x.id === g.id)) goals().push(g);
+      S.settings.rules = {...(d.settings.rules || {}), ...(S.settings.rules || {})};
       for (const [m, o] of Object.entries(d.months)) {
         if (!/^\d{4}-\d{2}$/.test(m) || !o) continue;
         const t = monthObj(m), ids = new Set(t.items.map(i => i.id));
@@ -1138,6 +1413,11 @@ document.addEventListener('click', ev => {
       S.settings.categories.splice(lastIdx >= 0 && S.settings.categories[lastIdx].id === PROTECTED[v] ? lastIdx : lastIdx + 1, 0, c);
       persist('settings'); render(); setTimeout(() => { const el = document.getElementById('cn-' + c.id); if (el) { el.focus(); el.select(); } }, 30); break; }
     case 'delcat': delCat(id, b); break;
+    case 'scan': $('#scanIn').value = ''; $('#scanIn').click(); break;
+    case 'scannew': openMove(); $('#scanIn').value = ''; $('#scanIn').click(); break;
+    case 'bank': $('#bankIn').value = ''; $('#bankIn').click(); break;
+    case 'bsel': for (const x of B.items) B.sel[x.i] = v === '1'; renderBank(); break;
+    case 'bimport': bankImport(); break;
     case 'addgoal': openGoal(); break;
     case 'editgoal': { const g = goalById(id); if (g) openGoal(g); break; }
     case 'gcolor': F.color = v; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === v)); break;
@@ -1175,6 +1455,17 @@ document.addEventListener('change', ev => {
   const t = ev.target;
   if (t.id === 'fcat') { S.filter.cat = t.value; render(); return; }
   if (t.id === 'fileIn' && t.files[0]) { handleFile(t.files[0]); return; }
+  if (t.id === 'scanIn' && t.files[0]) { runScan(t.files[0]); return; }
+  if (t.id === 'bankIn' && t.files[0]) { handleBankFile(t.files[0]); return; }
+  if (t.dataset.bmap && B) {
+    const k = t.dataset.bmap;
+    if (k === 'mode') { B.mode = t.value; if (B.mode === 'split' && (B.debit < 0 || B.credit < 0)) { B.debit = B.debit < 0 ? B.amount : B.debit; B.credit = B.credit < 0 ? B.amount : B.credit; } }
+    else if (k === 'invert') B.invert = t.checked;
+    else B[k] = +t.value;
+    bankParse(); renderBank(); return;
+  }
+  if (t.dataset.bsel && B) { B.sel[t.dataset.bsel] = t.checked; renderBank(); return; }
+  if (t.dataset.bcat && B) { B.cat[t.dataset.bcat] = t.value; return; }
   if (t.dataset.cat) {
     const c = S.settings.categories.find(x => x.id === t.dataset.cat); if (!c) return;
     const k = t.dataset.k;
@@ -1186,7 +1477,7 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
-  if (ev.key === 'Enter' && !$('#sheet').hidden && ev.target.matches('input:not([type=color])')) {
+  if (ev.key === 'Enter' && !$('#sheet').hidden && ev.target.matches('input:not([type=color]):not([type=checkbox])')) {
     ev.preventDefault();
     const btn = $('#sheet [data-act="savemove"], #sheet [data-act="savefixed"], #sheet [data-act="savefxm"], #sheet [data-act="savegoal"], #sheet [data-act="savecontrib"]'); if (btn) btn.click();
   }
