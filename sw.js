@@ -1,6 +1,6 @@
 // Cuentas Claras: guarda la app para que abra sin internet.
 // Cambiá VERSION cada vez que publiques cambios, así el celular baja la versión nueva.
-const VERSION = 'cc-v3';
+const VERSION = 'cc-v4';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

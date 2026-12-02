@@ -11,6 +11,12 @@ Control de gastos e ingresos en guaraníes: movimientos, gastos fijos, topes por
 
 Queda con su propio ícono y abre sin internet.
 
+## Tu saldo de mes a mes
+
+Lo que te sobra (o te falta) en un mes pasa al siguiente. El Resumen muestra **lo que tenés ahora**, lo que te queda a fin de mes contando los fijos que faltan cobrar o pagar, y cuánto podés gastar por día. En *Ajustes → Tu saldo* podés cargar con cuánto empezaste o ajustar al saldo real de tu banco.
+
+Las transferencias que entran y salen por el mismo monto (plata que solo pasó por tu cuenta) se pueden marcar como internas: no cuentan como ingreso ni gasto.
+
 ## Escanear tickets
 
 En **Agregar** (o en *Movimientos*) tocá **Escanear ticket** y sacale una foto. La app lee el total, la fecha y el comercio, y sugiere la categoría. Siempre revisá los datos antes de guardar.
